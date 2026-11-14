@@ -98,6 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toggle: { [weak self] in self?.toggle() },
             chooseMedia: { [weak self] in self?.chooseMedia() },
             clearMedia: { [weak self] in self?.clearMedia() },
+            dropMedia: { [weak self] url in
+                guard let self, self.setMediaIfValid(url) else { return false }
+                if self.blackout.isActive { self.blackout.show() }
+                return true
+            },
             initialLoopVideo: loopVideo,
             changeLoopVideo: { [weak self] in self?.setLoopVideo($0) },
             initialMuteVideo: muteVideo,
@@ -560,8 +565,38 @@ private final class OverlayView: NSView {
     }
 }
 
+private final class MediaPathField: NSTextField {
+    var onDrop: ((URL) -> Bool)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard droppedFileURL(from: sender) != nil else { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = droppedFileURL(from: sender) else { return false }
+        return onDrop?(url) ?? false
+    }
+
+    private func droppedFileURL(from sender: NSDraggingInfo) -> URL? {
+        sender.draggingPasteboard
+            .readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?
+            .first as? URL
+    }
+}
+
 private final class ControlsWindowController: NSWindowController {
-    private let mediaPath = NSTextField(string: "")
+    private let mediaPath = MediaPathField(string: "")
     private let loopVideoButton = NSButton(checkboxWithTitle: "Loop video", target: nil, action: nil)
     private let muteVideoButton = NSButton(checkboxWithTitle: "Mute video", target: nil, action: nil)
     private let stateLabel = NSTextField(labelWithString: "Displays are visible")
@@ -578,6 +613,7 @@ private final class ControlsWindowController: NSWindowController {
     private let onToggle: () -> Void
     private let onChooseMedia: () -> Void
     private let onClearMedia: () -> Void
+    private let onDropMedia: (URL) -> Bool
     private let onChangeLoopVideo: (Bool) -> Void
     private let onChangeMuteVideo: (Bool) -> Void
     private let onChangePort: (UInt16) -> Void
@@ -593,6 +629,7 @@ private final class ControlsWindowController: NSWindowController {
         toggle: @escaping () -> Void,
         chooseMedia: @escaping () -> Void,
         clearMedia: @escaping () -> Void,
+        dropMedia: @escaping (URL) -> Bool,
         initialLoopVideo: Bool,
         changeLoopVideo: @escaping (Bool) -> Void,
         initialMuteVideo: Bool,
@@ -611,6 +648,7 @@ private final class ControlsWindowController: NSWindowController {
         onToggle = toggle
         onChooseMedia = chooseMedia
         onClearMedia = clearMedia
+        onDropMedia = dropMedia
         onChangeLoopVideo = changeLoopVideo
         onChangeMuteVideo = changeMuteVideo
         onChangePort = changePort
@@ -691,7 +729,9 @@ private final class ControlsWindowController: NSWindowController {
         mediaRow.addArrangedSubview(NSTextField(labelWithString: "Overlay media:"))
         mediaPath.isEditable = false
         mediaPath.isSelectable = true
-        mediaPath.placeholderString = "No image or video selected (black only)"
+        mediaPath.placeholderString = "Drop an image or video here, or choose a file"
+        mediaPath.toolTip = "Drop an image or video file here to set the overlay media"
+        mediaPath.onDrop = onDropMedia
         mediaPath.widthAnchor.constraint(equalToConstant: 350).isActive = true
         mediaRow.addArrangedSubview(mediaPath)
         mediaRow.addArrangedSubview(button("Choose…", #selector(chooseMedia)))
